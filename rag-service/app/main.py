@@ -72,6 +72,24 @@ class AskResponse(BaseModel):
     sources: list[Source]
 
 
+class RetrieveRequest(BaseModel):
+    query: str = Field(min_length=3, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class RetrievedChunk(BaseModel):
+    document: str
+    page: int | None
+    chunk_index: int
+    score: float
+    content: str
+    url: str | None = None
+
+
+class RetrieveResponse(BaseModel):
+    chunks: list[RetrievedChunk]
+
+
 def source_url(name: str) -> str | None:
     try:
         return sign_url(name)[0]
@@ -90,20 +108,36 @@ def version():
     return {"name": NAME, "version": VERSION, "commit": COMMIT}
 
 
-@app.post("/ask", response_model=AskResponse, dependencies=[Depends(require_key)])
-def ask(req: AskRequest):
-    vector = State.encoder.encode(req.question, normalize_embeddings=True)
+def search(text: str, top_k: int) -> list[RetrievedChunk]:
+    """Fragmentos más similares a `text`, con su enlace firmado. No llama al LLM."""
+    vector = State.encoder.encode(text, normalize_embeddings=True)
     with db() as conn:
         rows = conn.execute("""SELECT object_name, page_number, chunk_index, content,
                          1 - (embedding <=> %s) AS score
-                         FROM chunks ORDER BY embedding <=> %s LIMIT %s""", (vector, vector, req.top_k)).fetchall()
-    sources = [
-        Source(document=r[0], page=r[1], chunk_index=r[2], excerpt=r[3][:350], score=round(float(r[4]), 4), url=source_url(r[0]))
+                         FROM chunks ORDER BY embedding <=> %s LIMIT %s""", (vector, vector, top_k)).fetchall()
+    return [
+        RetrievedChunk(document=r[0], page=r[1], chunk_index=r[2], content=r[3], score=round(float(r[4]), 4), url=source_url(r[0]))
         for r in rows
     ]
-    if not rows:
+
+
+@app.post("/retrieve", response_model=RetrieveResponse, dependencies=[Depends(require_key)])
+def retrieve(req: RetrieveRequest):
+    """Solo búsqueda (sin LLM). La usan otros servicios, p. ej. rag-empresas, para citar documentos públicos.
+    La consulta no se registra: puede contener datos de la empresa que pregunta."""
+    return RetrieveResponse(chunks=search(req.query, req.top_k))
+
+
+@app.post("/ask", response_model=AskResponse, dependencies=[Depends(require_key)])
+def ask(req: AskRequest):
+    chunks = search(req.question, req.top_k)
+    if not chunks:
         return AskResponse(answer="Todavía no hay documentos indexados para responder esta consulta.", sources=[])
-    context = "\n\n".join(f"[Fuente {i}] Archivo: {r[0]}; página: {r[1] or 'sin página'}; fragmento: {r[2]}\n{r[3]}" for i, r in enumerate(rows, 1))
+    sources = [
+        Source(document=c.document, page=c.page, chunk_index=c.chunk_index, excerpt=c.content[:350], score=c.score, url=c.url)
+        for c in chunks
+    ]
+    context = "\n\n".join(f"[Fuente {i}] Archivo: {c.document}; página: {c.page or 'sin página'}; fragmento: {c.chunk_index}\n{c.content}" for i, c in enumerate(chunks, 1))
     completion = llm.chat.completions.create(
         model=MODEL_NAME,
         temperature=0.1,

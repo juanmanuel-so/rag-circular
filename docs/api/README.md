@@ -20,6 +20,7 @@ Las rutas marcadas con 🔒 son privadas (solo dentro de la red Docker `web`; ng
 | GET | [`/admin/indexations/latest`](admin-indexations.md#get-adminindexationslatest) | 🔒 | Última indexación |
 | GET | [`/admin/indexations/{id}`](admin-indexations.md#get-adminindexationsid) | 🔒 | Una indexación con detalle |
 | POST | [`/ask`](ask.md) | 🔒 | Pregunta al RAG y devuelve respuesta con fuentes (con enlace) |
+| POST | [`/retrieve`](retrieve.md) | 🔒 | Solo búsqueda (sin LLM): fragmentos completos con enlace, para otros servicios |
 | GET, HEAD | [`/files/{name}`](files.md) | firma | **Público vía nginx.** Entrega un documento con un enlace firmado y vigente |
 
 ## Rutas del cliente Next.js (opcional)
