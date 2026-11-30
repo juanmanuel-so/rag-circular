@@ -61,6 +61,19 @@ curl -X POST http://localhost:8000/ask \
 ```
 Ejemplo de respuesta JSON: `{ "answer": "... [Fuente 1]", "sources": [{"document":"informe.pdf","page":3,"chunk_index":4,"score":0.78,"excerpt":"..."}] }`.
 
+## Uso desde otros servicios: `POST /retrieve`
+`POST /retrieve` devuelve los fragmentos más similares con su enlace firmado, **sin llamar al LLM** ([docs/api/retrieve.md](docs/api/retrieve.md)). Lo usa **rag-empresas** (repositorio hermano `../rag-empresas`), el asistente privado por empresa: combina estos documentos públicos con los documentos y publicaciones de cada empresa, que viven solo en rag-empresas.
+```bash
+curl -X POST http://localhost:8000/retrieve \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: TU_RAG_API_KEY" \
+  -d '{"query":"almacenamiento de residuos peligrosos","top_k":5}'
+```
+- rag-empresas usa la misma `RAG_API_KEY` (su variable `RAG_CIRCULAR_API_KEY`) y llega por la red privada (`http://rag-circular:8000` en el servidor; `http://host.docker.internal:8000` en desarrollo).
+- La consulta puede contener datos de la empresa que pregunta: **no registrarla** en logs ni en la base.
+- El contrato (campos `document`, `page`, `chunk_index`, `score`, `content`, `url`) lo consume `rag-empresas/rag-service/app/public_rag.py`; si cambia, actualizar ambos repos a la vez (ver `rag-empresas/docs/development.md`).
+- Mantener el mismo `EMBEDDING_MODEL` en ambos servicios cuando sea posible.
+
 ## Detener y reiniciar
 ```bash
 docker compose down        # detiene los servicios, conserva datos
@@ -69,7 +82,7 @@ docker compose up --build -d rag   # reconstruir solo el servicio RAG tras cambi
 ```
 
 ## Consideraciones importantes antes de producción
-- **NO hay multi-tenancy, RLS ni separación de empresas.** Todos los documentos indexados son consultables por quien acceda a la API con la clave. Usar solo documentos públicos o de prueba hasta implementar autorización por organización y recurso.
+- **NO hay multi-tenancy, RLS ni separación de empresas.** Todos los documentos indexados son consultables por quien acceda a la API con la clave. Usar solo documentos públicos o de prueba. Los documentos privados de las empresas van a **rag-empresas**, nunca a este servicio.
 - **NO hay autenticación de usuarios** (ni en la API más allá de la API key, ni en Next.js), ni rate limiting, ni protección antiabuso. Agregar antes de exponer públicamente.
 - La API de indexación es síncrona. Mover a un worker/cola de tareas para documentos numerosos y limitar concurrencia.
 - No hay OCR, búsqueda híbrida, reranking, evaluación de citas ni control de vigencia normativa.
